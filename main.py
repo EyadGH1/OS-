@@ -4,6 +4,7 @@ from SJF        import sjf
 from SRTF       import srtf
 from Priority   import priority_schedule
 from RoundRobin import round_robin
+from Banker     import SAFE_EXAMPLE, UNSAFE_EXAMPLE, safety_algorithm, request_resources
 
 # requests from the 4 hospital departments (Emergency has highest priority = 1)
 requests = [
@@ -21,6 +22,34 @@ def print_results(name, procs):
               f"{p.completion_time:<5} {p.turnaround_time:<5} "
               f"{p.waiting_time:<5} {p.response_time:<5}")
 
+def print_deadlock_results():
+    print("\n--- Deadlock: Banker's Algorithm (Radiology Devices) ---")
+    safe_res = safety_algorithm(
+        SAFE_EXAMPLE["available"],
+        SAFE_EXAMPLE["max_need"],
+        SAFE_EXAMPLE["allocation"],
+        SAFE_EXAMPLE["processes"],
+    )
+    print(f"Safe Example   -> Safe: {safe_res['safe']} | Sequence: {' -> '.join(safe_res['safe_sequence'])}")
+
+    unsafe_res = safety_algorithm(
+        UNSAFE_EXAMPLE["available"],
+        UNSAFE_EXAMPLE["max_need"],
+        UNSAFE_EXAMPLE["allocation"],
+        UNSAFE_EXAMPLE["processes"],
+    )
+    print(f"Unsafe Example -> Safe: {unsafe_res['safe']} | Stuck: {unsafe_res['unfinished']}")
+
+    req_res = request_resources(
+        SAFE_EXAMPLE["available"],
+        SAFE_EXAMPLE["max_need"],
+        SAFE_EXAMPLE["allocation"],
+        "Laboratory",
+        [1, 0, 2],
+        SAFE_EXAMPLE["processes"],
+    )
+    print(f"Request [1, 0, 2] by Laboratory -> {req_res['reason']}")
+
 if __name__ == "__main__":
     print("Hospital Server OS Simulator")
     print_results("FCFS",                         fcfs(requests))
@@ -28,3 +57,4 @@ if __name__ == "__main__":
     print_results("SRTF",                         srtf(requests))
     print_results("Priority (preemptive)",        priority_schedule(requests))
     print_results("Round Robin (q=2)",            round_robin(requests, quantum=2))
+    print_deadlock_results()
