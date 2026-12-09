@@ -7,6 +7,15 @@ from SJF        import sjf
 from SRTF       import srtf
 from Priority   import priority_schedule
 from RoundRobin import round_robin
+from Banker     import (
+    SAFE_EXAMPLE,
+    UNSAFE_EXAMPLE,
+    request_resources,
+    safety_algorithm,
+)
+
+EXTRA_DEVICES = ["X-Ray", "MRI", "CT Scanner", "Ultrasound", "PET Scan"]
+EXTRA_DEPTS   = ["Emergency", "Laboratory", "Radiology", "Pharmacy", "ICU", "Surgery"]
 
 # only the 4 hospital departments (Emergency has highest priority = 1)
 DEPARTMENTS = ["Emergency", "Laboratory", "Radiology", "Pharmacy"]
@@ -82,8 +91,12 @@ class SchedulerApp(tk.Tk):
         tk.Frame(sidebar, bg="#2d3f52", height=1).pack(fill="x", padx=16, pady=20)
 
         # nav buttons
-        self._nav_frames = {}
-        nav_items = [("Requests", "requests"), ("Run Algorithm", "run")]
+        self._nav_buttons = {}
+        nav_items = [
+            ("Requests", "requests"),
+            ("Run Algorithm", "run"),
+            ("Deadlock (Banker)", "deadlock"),
+        ]
         for label, key in nav_items:
             btn = tk.Button(sidebar, text=label,
                             bg=SIDEBAR, fg="#cbd5e1",
@@ -94,6 +107,7 @@ class SchedulerApp(tk.Tk):
                             activeforeground=WHITE,
                             command=lambda k=key: self._show_page(k))
             btn.pack(fill="x")
+            self._nav_buttons[key] = btn
 
         # main content area
         self._content = tk.Frame(self, bg=BG)
@@ -103,11 +117,17 @@ class SchedulerApp(tk.Tk):
         self._pages = {}
         self._build_page_requests()
         self._build_page_run()
+        self._build_page_deadlock()
         self._show_page("requests")
 
     def _show_page(self, name):
         for page in self._pages.values():
             page.pack_forget()
+        for key, btn in self._nav_buttons.items():
+            if key == name:
+                btn.configure(bg="#2d3f52", fg=WHITE)
+            else:
+                btn.configure(bg=SIDEBAR, fg="#cbd5e1")
         self._pages[name].pack(fill="both", expand=True)
 
     def _page_header(self, parent, title, subtitle=""):
@@ -379,6 +399,356 @@ class SchedulerApp(tk.Tk):
                 p.completion_time, p.turnaround_time,
                 p.waiting_time, p.response_time,
             ))
+
+    # -------------------------------------------------------------------------
+    # PAGE: Deadlock (Banker's Algorithm)
+    # -------------------------------------------------------------------------
+    def _build_page_deadlock(self):
+        page = tk.Frame(self._content, bg=BG)
+        self._pages["deadlock"] = page
+
+        self._page_header(
+            page,
+            "Deadlock Prevention (Banker's Algorithm)",
+            "Manage shared Radiology devices across departments, find a safe sequence, and test resource requests",
+        )
+
+        # state matrix card
+        mat_card = self._card(page, fill="x", padx=30, pady=(0, 12))
+        mat_inner = tk.Frame(mat_card, bg=WHITE, padx=20, pady=14)
+        mat_inner.pack(fill="x")
+
+        # top controls: grid dimensions + safe/unsafe presets
+        top_row = tk.Frame(mat_inner, bg=WHITE)
+        top_row.pack(fill="x", pady=(0, 10))
+
+        self._dept_count_var = tk.StringVar(value="4")
+        self._dev_count_var  = tk.StringVar(value="3")
+
+        tk.Label(top_row, text="Departments:", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
+        tk.Entry(top_row, textvariable=self._dept_count_var, width=4,
+                 bg="#f9fafb", fg=TEXT, relief="flat", font=("Segoe UI", 9),
+                 highlightbackground=BORDER, highlightthickness=1,
+                 justify="center").pack(side="left", padx=(0, 14))
+
+        tk.Label(top_row, text="Radiology Devices:", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
+        tk.Entry(top_row, textvariable=self._dev_count_var, width=4,
+                 bg="#f9fafb", fg=TEXT, relief="flat", font=("Segoe UI", 9),
+                 highlightbackground=BORDER, highlightthickness=1,
+                 justify="center").pack(side="left", padx=(0, 12))
+
+        self._button(top_row, "Resize Grid", self._resize_banker_grid, "#6b7280").pack(side="left")
+
+        preset_box = tk.Frame(top_row, bg=WHITE)
+        preset_box.pack(side="right")
+        self._button(preset_box, "Load Safe Example",
+                     lambda: self._load_banker_preset(SAFE_EXAMPLE)).pack(side="left", padx=(0, 8))
+        self._button(preset_box, "Load Unsafe Example",
+                     lambda: self._load_banker_preset(UNSAFE_EXAMPLE), "#ef4444").pack(side="left")
+
+        # available devices bar
+        self._avail_frame = tk.Frame(mat_inner, bg=WHITE)
+        self._avail_frame.pack(fill="x", pady=(0, 10))
+
+        # department Allocation / Max / Need grid
+        self._banker_grid_frame = tk.Frame(mat_inner, bg=WHITE)
+        self._banker_grid_frame.pack(fill="x")
+
+        # request & action card
+        req_card = self._card(page, fill="x", padx=30, pady=(0, 12))
+        req_inner = tk.Frame(req_card, bg=WHITE, padx=20, pady=12)
+        req_inner.pack(fill="x")
+
+        self._req_controls_row = tk.Frame(req_inner, bg=WHITE)
+        self._req_controls_row.pack(fill="x")
+
+        # result & trace card
+        res_card = self._card(page, fill="both", expand=True, padx=30, pady=(0, 20))
+        res_inner = tk.Frame(res_card, bg=WHITE, padx=16, pady=12)
+        res_inner.pack(fill="both", expand=True)
+
+        self.banker_status_lbl = tk.Label(
+            res_inner,
+            text="Configure Radiology devices and click 'Check Safe Sequence' or 'Request Resources'.",
+            bg="#f3f4f6", fg=TEXT,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w", padx=12, pady=8,
+        )
+        self.banker_status_lbl.pack(fill="x", pady=(0, 8))
+
+        tbl_frame = tk.Frame(res_inner, bg=WHITE)
+        tbl_frame.pack(fill="both", expand=True)
+
+        cols = ("Step", "Department", "Need", "Work Before", "Allocation", "Work After")
+        self.banker_tree = ttk.Treeview(tbl_frame, columns=cols,
+                                        show="headings", height=7)
+        widths = [55, 130, 150, 150, 150, 150]
+        for c, w in zip(cols, widths):
+            self.banker_tree.heading(c, text=c)
+            self.banker_tree.column(c, width=w, anchor="center")
+
+        sb3 = ttk.Scrollbar(tbl_frame, orient="vertical",
+                            command=self.banker_tree.yview)
+        self.banker_tree.configure(yscrollcommand=sb3.set)
+        self.banker_tree.pack(side="left", fill="both", expand=True)
+        sb3.pack(side="right", fill="y")
+
+        # populate default safe example without running immediately
+        self._load_banker_preset(SAFE_EXAMPLE, run_check=False)
+
+    def _small_entry(self, parent, var, width=5):
+        return tk.Entry(
+            parent, textvariable=var, width=width,
+            bg="#f9fafb", fg=TEXT, relief="flat",
+            font=("Segoe UI", 9), justify="center",
+            highlightbackground=BORDER, highlightthickness=1,
+            insertbackground=TEXT,
+        )
+
+    def _rebuild_banker_grid(self, processes, devices, available, allocation, max_need):
+        self._banker_devices = list(devices)
+        self._avail_vars     = []
+        self._dept_vars      = []
+        self._alloc_vars     = []
+        self._max_vars       = []
+        self._need_labels    = []
+        self._req_dev_vars   = []
+
+        for w in self._avail_frame.winfo_children():
+            w.destroy()
+        for w in self._banker_grid_frame.winfo_children():
+            w.destroy()
+        for w in self._req_controls_row.winfo_children():
+            w.destroy()
+
+        # available devices inputs
+        tk.Label(self._avail_frame, text="Available Devices:", bg=WHITE, fg=TEXT,
+                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 12))
+        for j, dev in enumerate(devices):
+            tk.Label(self._avail_frame, text=f"{dev}:", bg=WHITE, fg=SUBTEXT,
+                     font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+            var = tk.StringVar(value=str(available[j]))
+            self._small_entry(self._avail_frame, var, 5).pack(side="left", padx=(0, 12))
+            self._avail_vars.append(var)
+
+        # matrix headers
+        m = len(devices)
+        tk.Label(self._banker_grid_frame, text="Department", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 8, "bold")).grid(row=0, column=0, padx=(0, 10), pady=2, sticky="w")
+        tk.Label(self._banker_grid_frame, text="Allocation", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 8, "bold")).grid(row=0, column=1, columnspan=m, padx=8, pady=2)
+        tk.Label(self._banker_grid_frame, text="Max", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 8, "bold")).grid(row=0, column=1 + m, columnspan=m, padx=8, pady=2)
+        tk.Label(self._banker_grid_frame, text="Need (Max - Alloc)", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 8, "bold")).grid(row=0, column=1 + 2 * m, padx=(10, 0), pady=2)
+
+        for j, dev in enumerate(devices):
+            tk.Label(self._banker_grid_frame, text=dev, bg=WHITE, fg=SUBTEXT,
+                     font=("Segoe UI", 8)).grid(row=1, column=1 + j, padx=3, pady=(0, 4))
+            tk.Label(self._banker_grid_frame, text=dev, bg=WHITE, fg=SUBTEXT,
+                     font=("Segoe UI", 8)).grid(row=1, column=1 + m + j, padx=3, pady=(0, 4))
+
+        # matrix rows
+        for i, proc in enumerate(processes):
+            r = i + 2
+            d_var = tk.StringVar(value=proc)
+            d_ent = tk.Entry(
+                self._banker_grid_frame, textvariable=d_var, width=13,
+                bg="#f9fafb", fg=TEXT, relief="flat", font=("Segoe UI", 9),
+                highlightbackground=BORDER, highlightthickness=1,
+            )
+            d_ent.grid(row=r, column=0, padx=(0, 10), pady=2, sticky="w")
+            d_ent.bind("<KeyRelease>", lambda _e: self._sync_request_depts())
+            self._dept_vars.append(d_var)
+
+            row_alloc = []
+            for j in range(m):
+                v = tk.StringVar(value=str(allocation[i][j]))
+                e = self._small_entry(self._banker_grid_frame, v, 5)
+                e.grid(row=r, column=1 + j, padx=3, pady=2)
+                e.bind("<KeyRelease>", lambda _e: self._update_need_preview())
+                row_alloc.append(v)
+            self._alloc_vars.append(row_alloc)
+
+            row_max = []
+            for j in range(m):
+                v = tk.StringVar(value=str(max_need[i][j]))
+                e = self._small_entry(self._banker_grid_frame, v, 5)
+                e.grid(row=r, column=1 + m + j, padx=3, pady=2)
+                e.bind("<KeyRelease>", lambda _e: self._update_need_preview())
+                row_max.append(v)
+            self._max_vars.append(row_max)
+
+            need_lbl = tk.Label(self._banker_grid_frame, text="", bg=WHITE, fg=TEXT,
+                                font=("Segoe UI", 9))
+            need_lbl.grid(row=r, column=1 + 2 * m, padx=(12, 0), pady=2)
+            self._need_labels.append(need_lbl)
+
+        self._update_need_preview()
+
+        # action & resource request bar
+        self._button(self._req_controls_row, "Check Safe Sequence",
+                     self._check_safe_state).pack(side="left", padx=(0, 20))
+
+        tk.Frame(self._req_controls_row, bg=BORDER, width=1, height=28).pack(side="left", padx=(0, 20))
+
+        tk.Label(self._req_controls_row, text="Dept:", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
+        self._req_dept_var = tk.StringVar(value=processes[0])
+        self._req_dept_cb = ttk.Combobox(
+            self._req_controls_row, textvariable=self._req_dept_var,
+            values=processes, state="readonly", width=13, font=("Segoe UI", 9),
+        )
+        self._req_dept_cb.pack(side="left", padx=(0, 12))
+
+        for dev in devices:
+            tk.Label(self._req_controls_row, text=f"{dev}:", bg=WHITE, fg=SUBTEXT,
+                     font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+            rv = tk.StringVar(value="0")
+            self._small_entry(self._req_controls_row, rv, 4).pack(side="left", padx=(0, 10))
+            self._req_dev_vars.append(rv)
+
+        self._button(self._req_controls_row, "Request Resources",
+                     self._check_resource_request, "#0f766e").pack(side="left", padx=(6, 0))
+
+    def _sync_request_depts(self):
+        names = [v.get().strip() or f"P{i}" for i, v in enumerate(self._dept_vars)]
+        self._req_dept_cb.configure(values=names)
+        if self._req_dept_var.get() not in names and names:
+            self._req_dept_var.set(names[0])
+
+    def _update_need_preview(self):
+        for i in range(len(self._dept_vars)):
+            try:
+                alloc_row = [int(v.get()) for v in self._alloc_vars[i]]
+                max_row   = [int(v.get()) for v in self._max_vars[i]]
+                need_row  = [mx - al for mx, al in zip(max_row, alloc_row)]
+                if any(x < 0 for x in alloc_row) or any(x < 0 for x in max_row) or any(x < 0 for x in need_row):
+                    self._need_labels[i].configure(text="Invalid", fg="#b91c1c")
+                else:
+                    self._need_labels[i].configure(text=str(need_row), fg=TEXT)
+            except ValueError:
+                self._need_labels[i].configure(text="...", fg=SUBTEXT)
+
+    def _read_banker_state(self):
+        processes  = [v.get().strip() or f"P{i}" for i, v in enumerate(self._dept_vars)]
+        available  = [int(v.get()) for v in self._avail_vars]
+        allocation = [[int(v.get()) for v in row] for row in self._alloc_vars]
+        max_need   = [[int(v.get()) for v in row] for row in self._max_vars]
+        return processes, available, max_need, allocation
+
+    def _load_banker_preset(self, preset, run_check=True):
+        self._dept_count_var.set(str(len(preset["processes"])))
+        self._dev_count_var.set(str(len(preset["devices"])))
+        self._rebuild_banker_grid(
+            preset["processes"],
+            preset["devices"],
+            preset["available"],
+            preset["allocation"],
+            preset["max_need"],
+        )
+        if run_check:
+            self._check_safe_state()
+        else:
+            self._clear_banker_results(
+                "Configure Radiology devices and click 'Check Safe Sequence' or 'Request Resources'."
+            )
+
+    def _resize_banker_grid(self):
+        try:
+            n = int(self._dept_count_var.get())
+            m = int(self._dev_count_var.get())
+        except ValueError:
+            messagebox.showerror("Input Error", "Department and device counts must be numbers.")
+            return
+
+        if not (2 <= n <= 6) or not (1 <= m <= 5):
+            messagebox.showerror("Input Error", "Use 2-6 departments and 1-5 Radiology devices.")
+            return
+
+        processes  = [EXTRA_DEPTS[i] if i < len(EXTRA_DEPTS) else f"Dept {i + 1}" for i in range(n)]
+        devices    = [EXTRA_DEVICES[j] if j < len(EXTRA_DEVICES) else f"Device {j + 1}" for j in range(m)]
+        available  = [1] * m
+        allocation = [[0] * m for _ in range(n)]
+        max_need   = [[1] * m for _ in range(n)]
+        self._rebuild_banker_grid(processes, devices, available, allocation, max_need)
+        self._clear_banker_results("Grid resized. Enter values and run Banker's Algorithm.")
+
+    def _clear_banker_results(self, message):
+        self.banker_status_lbl.configure(text=message, bg="#f3f4f6", fg=TEXT)
+        for item in self.banker_tree.get_children():
+            self.banker_tree.delete(item)
+
+    def _populate_banker_trace(self, steps):
+        for item in self.banker_tree.get_children():
+            self.banker_tree.delete(item)
+        for s in steps:
+            self.banker_tree.insert("", "end", values=(
+                s["step"],
+                s["process"],
+                str(s["need"]),
+                str(s["work_before"]),
+                str(s["allocation"]),
+                str(s["work_after"]),
+            ))
+
+    def _check_safe_state(self):
+        try:
+            processes, available, max_need, allocation = self._read_banker_state()
+            res = safety_algorithm(available, max_need, allocation, processes)
+        except ValueError as exc:
+            messagebox.showerror("Input Error", str(exc))
+            return
+
+        self._populate_banker_trace(res["steps"])
+        if res["safe"]:
+            seq = " -> ".join(res["safe_sequence"])
+            self.banker_status_lbl.configure(
+                text=f"SAFE STATE — Safe Sequence: {seq}",
+                bg="#dcfce7", fg="#166534",
+            )
+        else:
+            stuck = ", ".join(res["unfinished"])
+            self.banker_status_lbl.configure(
+                text=f"UNSAFE STATE — No safe sequence exists (Stuck: {stuck})",
+                bg="#fee2e2", fg="#991b1b",
+            )
+
+    def _check_resource_request(self):
+        try:
+            processes, available, max_need, allocation = self._read_banker_state()
+            req_vec  = [int(v.get()) for v in self._req_dev_vars]
+            dept_idx = self._req_dept_cb.current()
+            if dept_idx < 0:
+                dept_idx = 0
+            res = request_resources(available, max_need, allocation, dept_idx, req_vec, processes)
+        except ValueError as exc:
+            messagebox.showerror("Input Error", str(exc))
+            return
+
+        self._populate_banker_trace(res["steps"])
+        if res["granted"]:
+            seq = " -> ".join(res["safe_sequence"])
+            self.banker_status_lbl.configure(
+                text=f"{res['reason']}  |  Safe Sequence: {seq}",
+                bg="#dcfce7", fg="#166534",
+            )
+            # update UI matrices with the granted state
+            for j, val in enumerate(res["available"]):
+                self._avail_vars[j].set(str(val))
+            for i, row in enumerate(res["allocation"]):
+                for j, val in enumerate(row):
+                    self._alloc_vars[i][j].set(str(val))
+            for rv in self._req_dev_vars:
+                rv.set("0")
+            self._update_need_preview()
+        else:
+            self.banker_status_lbl.configure(
+                text=res["reason"],
+                bg="#fee2e2", fg="#991b1b",
+            )
 
 
 if __name__ == "__main__":
