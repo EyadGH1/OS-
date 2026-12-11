@@ -13,6 +13,19 @@ from Banker     import (
     request_resources,
     safety_algorithm,
 )
+from Memory     import (
+    BLOCK_SIZE,
+    DEPT_COLORS,
+    FIXED_EXAMPLE,
+    STRATEGIES,
+    VARIABLE_EXAMPLE,
+    VARIABLE_EXAMPLE_2,
+    PatientFile,
+    best_strategy,
+    fixed_partitions,
+    not_served,
+    variable_partitions,
+)
 
 EXTRA_DEVICES = ["X-Ray", "MRI", "CT Scanner", "Ultrasound", "PET Scan"]
 EXTRA_DEPTS   = ["Emergency", "Laboratory", "Radiology", "Pharmacy", "ICU", "Surgery"]
@@ -96,6 +109,7 @@ class SchedulerApp(tk.Tk):
             ("Requests", "requests"),
             ("Run Algorithm", "run"),
             ("Deadlock (Banker)", "deadlock"),
+            ("Memory (Fit)", "memory"),
         ]
         for label, key in nav_items:
             btn = tk.Button(sidebar, text=label,
@@ -118,6 +132,7 @@ class SchedulerApp(tk.Tk):
         self._build_page_requests()
         self._build_page_run()
         self._build_page_deadlock()
+        self._build_page_memory()
         self._show_page("requests")
 
     def _show_page(self, name):
@@ -749,6 +764,295 @@ class SchedulerApp(tk.Tk):
                 text=res["reason"],
                 bg="#fee2e2", fg="#991b1b",
             )
+
+    # -------------------------------------------------------------------------
+    # PAGE: Real Memory (First / Best / Worst Fit)
+    # -------------------------------------------------------------------------
+    def _build_page_memory(self):
+        page = tk.Frame(self._content, bg=BG)
+        self._pages["memory"] = page
+
+        self._page_header(
+            page,
+            "Real Memory (First / Best / Worst Fit)",
+            "Load patient files into memory and compare internal and external fragmentation",
+        )
+
+        # settings + input card
+        set_card = self._card(page, fill="x", padx=30, pady=(0, 10))
+        set_inner = tk.Frame(set_card, bg=WHITE, padx=20, pady=12)
+        set_inner.pack(fill="x")
+
+        left = tk.Frame(set_inner, bg=WHITE)
+        left.pack(side="left", fill="y", padx=(0, 24))
+
+        self.mem_example_var = tk.StringVar(value="Fixed partitions")
+        self.mem_model_var   = tk.StringVar(value="Fixed partitions")
+        self.mem_parts_var   = tk.StringVar()
+        self.mem_size_var    = tk.StringVar()
+        self.mem_os_var      = tk.StringVar()
+        self.mem_block_var   = tk.StringVar(value=str(BLOCK_SIZE))
+
+        # row 1: model, example, buttons
+        row1 = tk.Frame(left, bg=WHITE)
+        row1.pack(anchor="w")
+        col = tk.Frame(row1, bg=WHITE)
+        col.pack(side="left", padx=(0, 12))
+        self._field_label(col, "Memory Model")
+        ttk.Combobox(col, textvariable=self.mem_model_var,
+                     values=["Fixed partitions", "Variable partitions"],
+                     state="readonly", width=17, font=("Segoe UI", 10)).pack(anchor="w", pady=(0, 8))
+
+        col = tk.Frame(row1, bg=WHITE)
+        col.pack(side="left", padx=(0, 8))
+        self._field_label(col, "Example")
+        ttk.Combobox(col, textvariable=self.mem_example_var,
+                     values=["Fixed partitions", "Variable test 1", "Variable test 2"],
+                     state="readonly", width=15, font=("Segoe UI", 10)).pack(anchor="w", pady=(0, 8))
+
+        col = tk.Frame(row1, bg=WHITE)
+        col.pack(side="left", anchor="s", pady=(0, 8))
+        self._button(col, "Load", self._load_memory_example, "#6b7280").pack(side="left", padx=(0, 8))
+        self._button(col, "Run All Three", self._run_memory).pack(side="left")
+
+        # row 2: sizes
+        row2 = tk.Frame(left, bg=WHITE)
+        row2.pack(anchor="w")
+        for label, var, w in [("Partitions KB (fixed)", self.mem_parts_var, 26),
+                              ("Memory KB", self.mem_size_var, 7),
+                              ("OS KB", self.mem_os_var, 6),
+                              ("Block KB", self.mem_block_var, 6)]:
+            col = tk.Frame(row2, bg=WHITE)
+            col.pack(side="left", padx=(0, 12))
+            self._field_label(col, label)
+            self._entry(col, var, w)
+
+        right = tk.Frame(set_inner, bg=WHITE)
+        right.pack(side="left", fill="both", expand=True)
+        self._field_label(right, "Files:  name dept size   /   free name")
+        self.mem_text = tk.Text(right, height=6, width=24,
+                                bg="#f9fafb", fg=TEXT, relief="flat",
+                                font=("Consolas", 10),
+                                highlightbackground=BORDER, highlightthickness=1,
+                                insertbackground=TEXT)
+        sb_mem = ttk.Scrollbar(right, orient="vertical", command=self.mem_text.yview)
+        self.mem_text.configure(yscrollcommand=sb_mem.set)
+        self.mem_text.pack(side="left", fill="both", expand=True)
+        sb_mem.pack(side="right", fill="y")
+
+        # memory maps card
+        map_card = self._card(page, fill="x", padx=30, pady=(0, 10))
+        self.mem_canvas = tk.Canvas(map_card, bg=WHITE, height=168, highlightthickness=0)
+        self.mem_canvas.pack(fill="x", padx=10, pady=8)
+        self.mem_canvas.bind("<Configure>", lambda _e: self._draw_memory_maps())
+
+        # results card: comparison table + steps of one strategy
+        res_card = self._card(page, fill="both", expand=True, padx=30, pady=(0, 20))
+        res_inner = tk.Frame(res_card, bg=WHITE, padx=12, pady=10)
+        res_inner.pack(fill="both", expand=True)
+
+        self.mem_status_lbl = tk.Label(
+            res_inner, text="Load an example or write your own files, then click 'Run All Three'.",
+            bg="#f3f4f6", fg=TEXT, font=("Segoe UI", 9, "bold"),
+            anchor="w", padx=12, pady=6,
+        )
+        self.mem_status_lbl.pack(fill="x", pady=(0, 8))
+
+        bottom = tk.Frame(res_inner, bg=WHITE)
+        bottom.pack(fill="both", expand=True)
+
+        cols = ("Strategy", "Loaded", "Waiting", "Internal", "External",
+                "Free", "Largest", "Util %")
+        self.mem_tree = ttk.Treeview(bottom, columns=cols, show="headings", height=3)
+        for c, w in zip(cols, [78, 56, 58, 62, 64, 50, 60, 54]):
+            self.mem_tree.heading(c, text=c)
+            self.mem_tree.column(c, width=w, anchor="center")
+        self.mem_tree.tag_configure("best", background="#dcfce7")
+        self.mem_tree.pack(side="left", fill="y", anchor="n")
+
+        log_col = tk.Frame(bottom, bg=WHITE)
+        log_col.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        log_top = tk.Frame(log_col, bg=WHITE)
+        log_top.pack(fill="x")
+        tk.Label(log_top, text="Steps of:", bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
+        self.mem_log_var = tk.StringVar(value=STRATEGIES[0])
+        log_cb = ttk.Combobox(log_top, textvariable=self.mem_log_var, values=STRATEGIES,
+                              state="readonly", width=12, font=("Segoe UI", 9))
+        log_cb.pack(side="left")
+        log_cb.bind("<<ComboboxSelected>>", lambda _e: self._show_memory_steps())
+
+        self.mem_log = tk.Text(log_col, height=5, bg="#f9fafb", fg=TEXT, relief="flat",
+                               font=("Consolas", 9), wrap="word",
+                               highlightbackground=BORDER, highlightthickness=1)
+        self.mem_log.pack(fill="both", expand=True, pady=(6, 0))
+
+        self._mem_results = []
+        self._load_memory_example()
+
+    def _load_memory_example(self):
+        name = self.mem_example_var.get()
+        if name == "Fixed partitions":
+            self.mem_model_var.set("Fixed partitions")
+            self.mem_parts_var.set(", ".join(str(p) for p in FIXED_EXAMPLE["partitions"]))
+            lines = [f"{f.name} {f.department} {f.size}" for f in FIXED_EXAMPLE["files"]]
+        else:
+            ex = VARIABLE_EXAMPLE if name == "Variable test 1" else VARIABLE_EXAMPLE_2
+            self.mem_model_var.set("Variable partitions")
+            self.mem_size_var.set(str(ex["memory_size"]))
+            self.mem_os_var.set(str(ex["os_size"]))
+            lines = []
+            for action, item in ex["events"]:
+                if action == "load":
+                    lines.append(f"{item.name} {item.department} {item.size}")
+                else:
+                    lines.append(f"free {item}")
+        if not self.mem_size_var.get():
+            self.mem_size_var.set(str(VARIABLE_EXAMPLE["memory_size"]))
+            self.mem_os_var.set(str(VARIABLE_EXAMPLE["os_size"]))
+        self.mem_text.delete("1.0", "end")
+        self.mem_text.insert("1.0", "\n".join(lines))
+
+    def _read_memory_events(self, allow_free):
+        events = []
+        loaded = set()
+        for n, line in enumerate(self.mem_text.get("1.0", "end").splitlines(), 1):
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0].lower() == "free":
+                if not allow_free:
+                    raise ValueError(f"Line {n}: 'free' is only used with variable partitions.")
+                if len(parts) != 2:
+                    raise ValueError(f"Line {n}: write  free name  (example: free F2)")
+                events.append(("free", parts[1]))
+                continue
+
+            if len(parts) != 3:
+                raise ValueError(f"Line {n}: write  name department size  (example: F1 Emergency 150)")
+            name, dept, size = parts
+            try:
+                size = int(size)
+            except ValueError:
+                raise ValueError(f"Line {n}: the size must be a whole number of KB.")
+            if size <= 0:
+                raise ValueError(f"Line {n}: the size must be greater than 0.")
+            if name in loaded:
+                raise ValueError(f"Line {n}: the name {name} is used twice.")
+            loaded.add(name)
+            events.append(("load", PatientFile(name, size, dept)))
+
+        if not loaded:
+            raise ValueError("Write at least one patient file.")
+        return events
+
+    def _run_memory(self):
+        fixed = self.mem_model_var.get() == "Fixed partitions"
+        try:
+            events = self._read_memory_events(allow_free=not fixed)
+            if fixed:
+                try:
+                    parts = [int(x) for x in self.mem_parts_var.get().replace(",", " ").split()]
+                except ValueError:
+                    raise ValueError("Partition sizes must be whole numbers, for example: 100, 250, 300")
+                files = [item for _, item in events]
+                self._mem_results = [fixed_partitions(parts, files, s) for s in STRATEGIES]
+            else:
+                try:
+                    size  = int(self.mem_size_var.get())
+                    os_kb = int(self.mem_os_var.get())
+                    block = int(self.mem_block_var.get())
+                except ValueError:
+                    raise ValueError("Memory, OS and block sizes must be whole numbers of KB.")
+                self._mem_results = [variable_partitions(size, os_kb, events, s, block)
+                                     for s in STRATEGIES]
+        except ValueError as exc:
+            messagebox.showerror("Input Error", str(exc))
+            return
+
+        best = best_strategy(self._mem_results)
+        for item in self.mem_tree.get_children():
+            self.mem_tree.delete(item)
+        for r in self._mem_results:
+            in_mem = r["placed"] if fixed else r["loaded"]
+            self.mem_tree.insert("", "end", tags=("best",) if r["strategy"] in best else (), values=(
+                r["strategy"], in_mem, not_served(r), r["internal"], r["external"],
+                r["total_free"], r["largest"], f"{r['utilization']:.1f}",
+            ))
+
+        r     = next(x for x in self._mem_results if x["strategy"] in best)
+        names = " and ".join(best)
+        if not_served(r) == 0:
+            msg = f"Best: {names} - all files got memory, {r['internal'] + r['external']} KB lost to fragmentation"
+        else:
+            msg = f"Best: {names} - still {not_served(r)} file(s) could not get memory"
+        self.mem_status_lbl.configure(text=msg, bg="#dcfce7", fg="#166534")
+
+        self._draw_memory_maps()
+        self._show_memory_steps()
+
+    def _show_memory_steps(self):
+        self.mem_log.delete("1.0", "end")
+        for r in self._mem_results:
+            if r["strategy"] == self.mem_log_var.get():
+                for i, s in enumerate(r["steps"], 1):
+                    text = s if isinstance(s, str) else s["text"]
+                    self.mem_log.insert("end", f"{i:>2}. {text}\n")
+
+    def _draw_memory_maps(self):
+        c = self.mem_canvas
+        c.delete("all")
+        if not self._mem_results:
+            return
+
+        width = c.winfo_width()
+        x0, x1 = 90, width - 15
+        bar_h  = 26
+
+        for row, r in enumerate(self._mem_results):
+            y = 18 + row * 50
+            c.create_text(8, y + bar_h / 2, text=r["strategy"], anchor="w",
+                          font=("Segoe UI", 9, "bold"), fill=TEXT)
+
+            # pieces: (start, size, color, label)
+            pieces = []
+            if "partitions" in r:
+                total, start = sum(r["partitions"]), 0
+                for size, f in zip(r["partitions"], r["owner"]):
+                    if f:
+                        pieces.append((start, f.size, DEPT_COLORS.get(f.department, "#6250d6"), f.name))
+                        pieces.append((start + f.size, size - f.size, "#d6d5d0", ""))
+                    else:
+                        pieces.append((start, size, WHITE, "free"))
+                    start += size
+                info = f"internal {r['internal']} KB   external {r['external']} KB   waiting {len(r['waiting'])}"
+            else:
+                total = r["memory_size"]
+                for start, size, f in r["memory"]:
+                    if f is None:
+                        pieces.append((start, size, WHITE, "free"))
+                    else:
+                        pieces.append((start, f.size, DEPT_COLORS.get(f.department, "#6250d6"), f.name))
+                        pieces.append((start + f.size, size - f.size, "#d6d5d0", ""))
+                info = (f"internal {r['internal']} KB   external {r['external']} KB "
+                        f"({r['ext_pct']:.0f}%)   failed loads {len(r['failed'])}")
+
+            scale = (x1 - x0) / total
+            for start, size, color, label in pieces:
+                if size <= 0:
+                    continue
+                a = x0 + start * scale
+                b = x0 + (start + size) * scale
+                c.create_rectangle(a, y, b, y + bar_h, fill=color, outline="#9ca3af")
+                if label and b - a > 8 * len(label):
+                    fg = WHITE if label == "OS" else TEXT
+                    c.create_text((a + b) / 2, y + bar_h / 2, text=label, fill=fg,
+                                  font=("Segoe UI", 8))
+            c.create_text(x0, y + bar_h + 8, text=info, anchor="w",
+                          font=("Segoe UI", 8), fill=SUBTEXT)
+
+        c.create_text(x1, 4, anchor="ne", font=("Segoe UI", 8), fill=SUBTEXT,
+                      text="gray = internal fragmentation   white = free hole")
 
 
 if __name__ == "__main__":
