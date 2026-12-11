@@ -5,6 +5,7 @@ from SRTF       import srtf
 from Priority   import priority_schedule
 from RoundRobin import round_robin
 from Banker     import SAFE_EXAMPLE, UNSAFE_EXAMPLE, safety_algorithm, request_resources
+from Sync       import run_without_sync, run_with_sync
 
 # requests from the 4 hospital departments (Emergency has highest priority = 1)
 requests = [
@@ -50,6 +51,14 @@ def print_deadlock_results():
     )
     print(f"Request [1, 0, 2] by Laboratory -> {req_res['reason']}")
 
+def print_sync_results():
+    print("\n--- Synchronization: Laboratory (producer) and Doctors (consumers) ---")
+    for name, func in [("Without Sync", run_without_sync), ("With Mutex + Semaphores", run_with_sync)]:
+        res = func()
+        print(f"{name:<24} -> Correct: {res['correct']} | Produced: {res['produced']} | "
+              f"Consumed: {res['consumed']} | Final count: {res['final_count']} | "
+              f"Lost: {len(res['lost'])} | Duplicates: {len(res['duplicates'])} | Empty reads: {res['empty_reads']}")
+
 if __name__ == "__main__":
     print("Hospital Server OS Simulator")
     print_results("FCFS",                         fcfs(requests))
@@ -58,3 +67,4 @@ if __name__ == "__main__":
     print_results("Priority (preemptive)",        priority_schedule(requests))
     print_results("Round Robin (q=2)",            round_robin(requests, quantum=2))
     print_deadlock_results()
+    print_sync_results()

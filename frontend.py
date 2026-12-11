@@ -13,6 +13,7 @@ from Banker     import (
     request_resources,
     safety_algorithm,
 )
+from Sync       import DEFAULT_SETTINGS, run_without_sync, run_with_sync
 
 EXTRA_DEVICES = ["X-Ray", "MRI", "CT Scanner", "Ultrasound", "PET Scan"]
 EXTRA_DEPTS   = ["Emergency", "Laboratory", "Radiology", "Pharmacy", "ICU", "Surgery"]
@@ -96,6 +97,7 @@ class SchedulerApp(tk.Tk):
             ("Requests", "requests"),
             ("Run Algorithm", "run"),
             ("Deadlock (Banker)", "deadlock"),
+            ("Synchronization", "sync"),
         ]
         for label, key in nav_items:
             btn = tk.Button(sidebar, text=label,
@@ -118,6 +120,7 @@ class SchedulerApp(tk.Tk):
         self._build_page_requests()
         self._build_page_run()
         self._build_page_deadlock()
+        self._build_page_sync()
         self._show_page("requests")
 
     def _show_page(self, name):
@@ -747,6 +750,125 @@ class SchedulerApp(tk.Tk):
         else:
             self.banker_status_lbl.configure(
                 text=res["reason"],
+                bg="#fee2e2", fg="#991b1b",
+            )
+
+    # -------------------------------------------------------------------------
+    # PAGE: Synchronization (Producer-Consumer)
+    # -------------------------------------------------------------------------
+    def _build_page_sync(self):
+        page = tk.Frame(self._content, bg=BG)
+        self._pages["sync"] = page
+
+        self._page_header(
+            page,
+            "Synchronization (Producer-Consumer)",
+            "The Laboratory puts test results in a shared buffer and the doctors read them",
+        )
+
+        # settings card
+        set_card = self._card(page, fill="x", padx=30, pady=(0, 12))
+        set_inner = tk.Frame(set_card, bg=WHITE, padx=20, pady=14)
+        set_inner.pack(fill="x")
+
+        self.sync_results_var = tk.StringVar(value=str(DEFAULT_SETTINGS["num_results"]))
+        self.sync_buffer_var  = tk.StringVar(value=str(DEFAULT_SETTINGS["buffer_size"]))
+        self.sync_doctors_var = tk.StringVar(value=str(DEFAULT_SETTINGS["num_doctors"]))
+
+        fields = [
+            ("Test Results", self.sync_results_var),
+            ("Buffer Size", self.sync_buffer_var),
+            ("Doctors", self.sync_doctors_var),
+        ]
+        for label, var in fields:
+            col = tk.Frame(set_inner, bg=WHITE)
+            col.pack(side="left", padx=(0, 20))
+            self._field_label(col, label)
+            self._entry(col, var, 8)
+
+        btn_box = tk.Frame(set_inner, bg=WHITE)
+        btn_box.pack(side="right")
+        self._button(btn_box, "Run Without Sync",
+                     lambda: self._run_sync(False), "#ef4444").pack(side="left", padx=(0, 8))
+        self._button(btn_box, "Run With Mutex + Semaphores",
+                     lambda: self._run_sync(True)).pack(side="left")
+
+        # result card
+        res_card = self._card(page, fill="both", expand=True, padx=30, pady=(0, 20))
+        res_inner = tk.Frame(res_card, bg=WHITE, padx=16, pady=12)
+        res_inner.pack(fill="both", expand=True)
+
+        self.sync_status_lbl = tk.Label(
+            res_inner,
+            text="Choose a run: without synchronization or with mutex and semaphores.",
+            bg="#f3f4f6", fg=TEXT,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w", padx=12, pady=8,
+        )
+        self.sync_status_lbl.pack(fill="x", pady=(0, 4))
+
+        self.sync_summary_lbl = tk.Label(res_inner, text="", bg=WHITE, fg=SUBTEXT,
+                                         font=("Segoe UI", 9), anchor="w", justify="left")
+        self.sync_summary_lbl.pack(fill="x", pady=(0, 8))
+
+        tbl_frame = tk.Frame(res_inner, bg=WHITE)
+        tbl_frame.pack(fill="both", expand=True)
+
+        cols = ("Step", "Thread", "Action", "Result", "Count After")
+        self.sync_tree = ttk.Treeview(tbl_frame, columns=cols,
+                                      show="headings", height=10)
+        widths = [60, 130, 160, 100, 110]
+        for c, w in zip(cols, widths):
+            self.sync_tree.heading(c, text=c)
+            self.sync_tree.column(c, width=w, anchor="center")
+
+        sb4 = ttk.Scrollbar(tbl_frame, orient="vertical",
+                            command=self.sync_tree.yview)
+        self.sync_tree.configure(yscrollcommand=sb4.set)
+        self.sync_tree.pack(side="left", fill="both", expand=True)
+        sb4.pack(side="right", fill="y")
+
+    def _run_sync(self, use_sync):
+        try:
+            results = int(self.sync_results_var.get())
+            size    = int(self.sync_buffer_var.get())
+            doctors = int(self.sync_doctors_var.get())
+        except ValueError:
+            messagebox.showerror("Error", "All fields must be numbers.")
+            return
+
+        try:
+            if use_sync:
+                res = run_with_sync(results, size, doctors)
+            else:
+                res = run_without_sync(results, size, doctors)
+        except ValueError as e:
+            messagebox.showerror("Error", str(e))
+            return
+
+        for row in self.sync_tree.get_children():
+            self.sync_tree.delete(row)
+        for ev in res["events"]:
+            self.sync_tree.insert("", "end", values=(
+                ev["step"], ev["thread"], ev["action"], ev["item"], ev["count"],
+            ))
+
+        self.sync_summary_lbl.configure(
+            text=f"Produced: {res['produced']}   |   Consumed: {res['consumed']}   |   "
+                 f"Final count: {res['final_count']} (should be 0)   |   "
+                 f"Lost: {', '.join(res['lost']) or 'none'}   |   "
+                 f"Read twice: {', '.join(res['duplicates']) or 'none'}   |   "
+                 f"Empty reads: {res['empty_reads']}"
+        )
+
+        if res["correct"]:
+            self.sync_status_lbl.configure(
+                text="Correct: every result was read exactly once and the count ended at 0.",
+                bg="#dcfce7", fg="#166534",
+            )
+        else:
+            self.sync_status_lbl.configure(
+                text="Race condition: threads changed the buffer at the same time, so results were lost and the count is wrong.",
                 bg="#fee2e2", fg="#991b1b",
             )
 
