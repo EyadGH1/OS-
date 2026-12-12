@@ -6,6 +6,7 @@ from Priority   import priority_schedule
 from RoundRobin import round_robin
 from Banker     import SAFE_EXAMPLE, UNSAFE_EXAMPLE, safety_algorithm, request_resources
 from Memory     import FIXED_EXAMPLE, VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2, compare_fixed, compare_variable
+from Sync       import run_without_sync, run_with_sync
 
 # requests from the 4 hospital departments (Emergency has highest priority = 1)
 requests = [
@@ -57,6 +58,13 @@ def print_memory_results():
     compare_fixed(FIXED_EXAMPLE["partitions"], FIXED_EXAMPLE["files"])
     for ex in (VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2):
         compare_variable(ex["memory_size"], ex["os_size"], ex["events"])
+def print_sync_results():
+    print("\n--- Synchronization: Laboratory (producer) and Doctors (consumers) ---")
+    for name, func in [("Without Sync", run_without_sync), ("With Mutex + Semaphores", run_with_sync)]:
+        res = func()
+        print(f"{name:<24} -> Correct: {res['correct']} | Produced: {res['produced']} | "
+              f"Consumed: {res['consumed']} | Final count: {res['final_count']} | "
+              f"Lost: {len(res['lost'])} | Duplicates: {len(res['duplicates'])} | Empty reads: {res['empty_reads']}")
 
 if __name__ == "__main__":
     print("Hospital Server OS Simulator")
@@ -67,3 +75,4 @@ if __name__ == "__main__":
     print_results("Round Robin (q=2)",            round_robin(requests, quantum=2))
     print_deadlock_results()
     print_memory_results()
+    print_sync_results()
