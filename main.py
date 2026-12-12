@@ -5,6 +5,7 @@ from SRTF       import srtf
 from Priority   import priority_schedule
 from RoundRobin import round_robin
 from Banker     import SAFE_EXAMPLE, UNSAFE_EXAMPLE, safety_algorithm, request_resources
+from Memory     import FIXED_EXAMPLE, VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2, compare_fixed, compare_variable
 from Sync       import run_without_sync, run_with_sync
 
 # requests from the 4 hospital departments (Emergency has highest priority = 1)
@@ -51,6 +52,12 @@ def print_deadlock_results():
     )
     print(f"Request [1, 0, 2] by Laboratory -> {req_res['reason']}")
 
+def print_memory_results():
+    print("\n--- Real Memory: First / Best / Worst Fit (patient files) ---")
+    print("(run Memory.py to see every step and the memory maps)")
+    compare_fixed(FIXED_EXAMPLE["partitions"], FIXED_EXAMPLE["files"])
+    for ex in (VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2):
+        compare_variable(ex["memory_size"], ex["os_size"], ex["events"])
 def print_sync_results():
     print("\n--- Synchronization: Laboratory (producer) and Doctors (consumers) ---")
     for name, func in [("Without Sync", run_without_sync), ("With Mutex + Semaphores", run_with_sync)]:
@@ -67,4 +74,5 @@ if __name__ == "__main__":
     print_results("Priority (preemptive)",        priority_schedule(requests))
     print_results("Round Robin (q=2)",            round_robin(requests, quantum=2))
     print_deadlock_results()
+    print_memory_results()
     print_sync_results()
