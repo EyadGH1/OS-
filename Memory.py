@@ -24,10 +24,11 @@ STRATEGIES = ["First Fit", "Best Fit", "Worst Fit"]
 
 
 class PatientFile:
-    def __init__(self, name, size, department="Emergency"):
+    def __init__(self, name, size, department="Emergency", is_os=False):
         self.name       = name
         self.size       = size            # KB
         self.department = department
+        self.is_os      = is_os           # OS block, not a patient file
 
 
 # -----------------------------------------------------------------------------
@@ -124,7 +125,7 @@ def variable_partitions(memory_size, os_size, events, strategy, block=BLOCK_SIZE
         if action == "load" and item.size <= 0:
             raise ValueError("File sizes must be positive numbers.")
 
-    os_file = PatientFile("OS", os_size, "OS")
+    os_file = PatientFile("OS", os_size, "OS", is_os=True)
     memory  = [[0, os_size, os_file], [os_size, memory_size - os_size, None]]
     steps   = []
     failed  = []
@@ -160,7 +161,8 @@ def variable_partitions(memory_size, os_size, events, strategy, block=BLOCK_SIZE
         elif action == "free":
             name = item
             k    = next((k for k, b in enumerate(memory)
-                         if b[2] is not None and b[2].name == name and name != "OS"), None)
+                         if b[2] is not None and not getattr(b[2], "is_os", False)
+                         and b[2].name == name), None)
             if k is None:
                 text = f"FREE {name}: not in memory"
             else:
@@ -174,7 +176,8 @@ def variable_partitions(memory_size, os_size, events, strategy, block=BLOCK_SIZE
         steps.append({"text": text, "map": [list(b) for b in memory]})
 
     result = memory_stats(memory, block)
-    used   = sum(b[2].size for b in memory if b[2] is not None and b[2] is not os_file)
+    used   = sum(b[2].size for b in memory
+                 if b[2] is not None and not getattr(b[2], "is_os", False))
     result.update({"strategy": strategy, "memory": memory, "steps": steps,
                    "failed": failed, "memory_size": memory_size, "os_size": os_size,
                    "utilization": 100 * used / (memory_size - os_size)})
@@ -193,7 +196,8 @@ def merge_holes(memory):
 
 
 def memory_stats(memory, block):
-    files      = [b for b in memory if b[2] is not None and b[2].name != "OS"]
+    files      = [b for b in memory
+                  if b[2] is not None and not getattr(b[2], "is_os", False)]
     holes      = [b[1] for b in memory if b[2] is None]
     total_free = sum(holes)
     largest    = max(holes, default=0)
