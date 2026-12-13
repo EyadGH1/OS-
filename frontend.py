@@ -1,3 +1,13 @@
+import importlib.util
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -51,6 +61,8 @@ SUBTEXT   = "#6b7280"
 BORDER    = "#e5e7eb"
 ROW_ALT   = "#f9fafb"
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+
 
 class SchedulerApp(tk.Tk):
     def __init__(self, initial_requests=None):
@@ -66,6 +78,7 @@ class SchedulerApp(tk.Tk):
         self._setup_styles()
         self._build_layout()
         self._refresh_table()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _setup_styles(self):
         style = ttk.Style(self)
@@ -112,6 +125,7 @@ class SchedulerApp(tk.Tk):
             ("Deadlock (Banker)", "deadlock"),
             ("Memory (Fit)", "memory"),
             ("Synchronization", "sync"),
+            ("Testing", "testing"),
         ]
         for label, key in nav_items:
             btn = tk.Button(sidebar, text=label,
@@ -136,6 +150,7 @@ class SchedulerApp(tk.Tk):
         self._build_page_deadlock()
         self._build_page_memory()
         self._build_page_sync()
+        self._build_page_testing()
         self._show_page("requests")
 
     def _show_page(self, name):
@@ -1173,6 +1188,311 @@ class SchedulerApp(tk.Tk):
                 text="Race condition: threads changed the buffer at the same time, so results were lost and the count is wrong.",
                 bg="#fee2e2", fg="#991b1b",
             )
+
+    # -------------------------------------------------------------------------
+    # PAGE: Testing
+    # -------------------------------------------------------------------------
+    def _build_page_testing(self):
+        page = tk.Frame(self._content, bg=BG)
+        self._pages["testing"] = page
+
+        self._page_header(
+            page,
+            "Testing",
+            "Run the complete pytest suite and watch every result stream in real time",
+        )
+
+        ctrl_card = self._card(page, fill="x", padx=30, pady=(0, 12))
+        ctrl_inner = tk.Frame(ctrl_card, bg=WHITE, padx=20, pady=12)
+        ctrl_inner.pack(fill="x")
+
+        self._test_status_var = tk.StringVar(value="Ready.")
+        self._test_verbose_var = tk.BooleanVar(value=False)
+
+        self._test_run_btn = self._button(ctrl_inner, "Run All Tests",
+                                          self._start_tests)
+        self._test_run_btn.pack(side="left", padx=(0, 8))
+        self._test_stop_btn = self._button(ctrl_inner, "Stop",
+                                           self._stop_tests, "#ef4444")
+        self._test_stop_btn.pack(side="left", padx=(0, 8))
+        self._test_stop_btn.configure(state="disabled")
+        self._button(ctrl_inner, "Clear", self._clear_test_console,
+                     "#6b7280").pack(side="left", padx=(0, 18))
+
+        tk.Checkbutton(
+            ctrl_inner, text="Verbose (show every test)",
+            variable=self._test_verbose_var,
+            bg=WHITE, fg=TEXT, activebackground=WHITE,
+            selectcolor=WHITE, font=("Segoe UI", 9),
+        ).pack(side="left")
+
+        tk.Label(ctrl_inner, textvariable=self._test_status_var,
+                 bg=WHITE, fg=SUBTEXT,
+                 font=("Segoe UI", 9, "bold")).pack(side="right")
+
+        console_card = self._card(page, fill="both", expand=True,
+                                  padx=30, pady=(0, 24))
+        console_inner = tk.Frame(console_card, bg="#0b1220",
+                                 padx=8, pady=8)
+        console_inner.pack(fill="both", expand=True)
+
+        self.test_console = tk.Text(
+            console_inner, bg="#0b1220", fg="#d1d5db",
+            insertbackground=WHITE, relief="flat",
+            font=("Consolas", 9), wrap="word", state="disabled",
+            selectbackground="#334155",
+        )
+        scrollbar = ttk.Scrollbar(console_inner, orient="vertical",
+                                  command=self.test_console.yview)
+        self.test_console.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.test_console.pack(side="left", fill="both", expand=True)
+
+        self.test_console.tag_configure("pass", foreground="#4ade80")
+        self.test_console.tag_configure("fail", foreground="#f87171")
+        self.test_console.tag_configure("warn", foreground="#fbbf24")
+        self.test_console.tag_configure("info", foreground="#60a5fa")
+        self.test_console.tag_configure("dim", foreground="#94a3b8")
+
+        self._test_queue = queue.Queue()
+        self._test_process = None
+        self._test_thread = None
+        self._test_poll_id = None
+        self._test_stop_id = None
+        self._test_stopping = False
+        self._append_test_console(
+            'Console ready. Click "Run All Tests" to start pytest.\n', "dim")
+
+    def _test_command(self, verbose):
+        args = ["--tb=short", "--color=no", "-p", "no:cacheprovider"]
+        args.append("-v" if verbose else "-q")
+
+        try:
+            has_pytest = importlib.util.find_spec("pytest") is not None
+        except (ImportError, ValueError):
+            has_pytest = False
+
+        if has_pytest:
+            return [sys.executable, "-m", "pytest", *args]
+
+        uv = shutil.which("uv")
+        if uv:
+            return [uv, "run", "--with", "pytest", "pytest", *args]
+        return None
+
+    def _start_tests(self):
+        if self._test_process is not None and self._test_process.poll() is None:
+            return
+        if self._test_thread is not None and self._test_thread.is_alive():
+            return
+
+        cmd = self._test_command(bool(self._test_verbose_var.get()))
+        if cmd is None:
+            self._append_test_console(
+                "pytest was not found.\n"
+                "Install it with:  python -m pip install pytest\n"
+                "or install uv and run the app again.\n",
+                "fail",
+            )
+            self._test_status_var.set("pytest not found")
+            return
+
+        self._clear_test_console()
+        self._append_test_console("$ " + " ".join(cmd) + "\n\n", "info")
+        self._test_status_var.set("Running...")
+        self._test_run_btn.configure(state="disabled")
+        self._test_stop_btn.configure(state="normal")
+        self._test_stopping = False
+        self._test_queue = queue.Queue()
+
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["UV_NO_PROGRESS"] = "1"
+
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(PROJECT_ROOT),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                **kwargs,
+            )
+        except OSError as exc:
+            self._test_run_btn.configure(state="normal")
+            self._test_stop_btn.configure(state="disabled")
+            self._test_status_var.set("Could not start pytest")
+            self._append_test_console(f"Could not start pytest: {exc}\n", "fail")
+            return
+
+        self._test_process = proc
+        self._test_thread = threading.Thread(
+            target=self._read_test_output,
+            args=(proc, self._test_queue),
+            daemon=True,
+        )
+        self._test_thread.start()
+        self._test_poll_id = self.after(50, self._poll_test_output)
+
+    @staticmethod
+    def _read_test_output(proc, out_queue):
+        try:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    out_queue.put(("line", line.rstrip("\r\n")))
+            code = proc.wait()
+        except Exception as exc:                    # pragma: no cover - pipe errors
+            out_queue.put(("error", f"Runner error: {exc}"))
+            try:
+                code = proc.wait()
+            except Exception:
+                code = -1
+        out_queue.put(("done", code))
+
+    @staticmethod
+    def _tag_for_test_line(line):
+        upper = line.upper()
+        if "TRACEBACK" in upper or "FAILED" in upper or "ERROR" in upper:
+            return "fail"
+        if "XFAIL" in upper or "WARNING" in upper or "SKIPPED" in upper:
+            return "warn"
+        if "PASSED" in upper or " PASSED" in upper:
+            return "pass"
+        if line.startswith("=") or "test session starts" in line:
+            return "info"
+        return None
+
+    def _append_test_console(self, text, tag=None):
+        self.test_console.configure(state="normal")
+        if tag:
+            self.test_console.insert("end", text, tag)
+        else:
+            self.test_console.insert("end", text)
+        self.test_console.see("end")
+        self.test_console.configure(state="disabled")
+
+    def _clear_test_console(self):
+        self.test_console.configure(state="normal")
+        self.test_console.delete("1.0", "end")
+        self.test_console.configure(state="disabled")
+
+    def _poll_test_output(self):
+        self._test_poll_id = None
+        finished = False
+        code = None
+
+        while True:
+            try:
+                kind, payload = self._test_queue.get_nowait()
+            except queue.Empty:
+                break
+
+            if kind == "line":
+                self._append_test_console(
+                    payload + "\n", self._tag_for_test_line(payload))
+            elif kind == "error":
+                self._append_test_console(payload + "\n", "fail")
+            elif kind == "done":
+                finished = True
+                code = payload
+
+        if finished:
+            self._finish_tests(code)
+        elif self._test_process is not None:
+            self._test_poll_id = self.after(50, self._poll_test_output)
+
+    def _finish_tests(self, code):
+        self._test_process = None
+        self._test_thread = None
+        self._test_run_btn.configure(state="normal")
+        self._test_stop_btn.configure(state="disabled")
+
+        if self._test_stop_id is not None:
+            try:
+                self.after_cancel(self._test_stop_id)
+            except tk.TclError:
+                pass
+            self._test_stop_id = None
+
+        if self._test_stopping:
+            message = "Test run stopped."
+            tag = "warn"
+        elif code == 0:
+            message = "All tests passed."
+            tag = "pass"
+        else:
+            message = f"Test run finished with exit code {code}."
+            tag = "fail"
+
+        self._test_stopping = False
+        self._test_status_var.set(message.rstrip("."))
+        self._append_test_console(f"\n[{message}]\n", tag)
+
+    def _stop_tests(self):
+        proc = self._test_process
+        if proc is None or proc.poll() is not None:
+            return
+
+        self._test_stopping = True
+        self._test_status_var.set("Stopping...")
+        self._test_stop_btn.configure(state="disabled")
+        self._terminate_test_process(proc, force=False)
+        self._test_stop_id = self.after(
+            1500, lambda p=proc: self._force_stop_tests(p))
+
+    def _force_stop_tests(self, proc):
+        self._test_stop_id = None
+        if proc.poll() is None:
+            self._terminate_test_process(proc, force=True)
+
+    @staticmethod
+    def _terminate_test_process(proc, force=False):
+        try:
+            if os.name == "nt":
+                if force:
+                    proc.kill()
+                else:
+                    proc.send_signal(signal.CTRL_BREAK_EVENT)
+            else:
+                sig = signal.SIGKILL if force else signal.SIGTERM
+                os.killpg(os.getpgid(proc.pid), sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                if force:
+                    proc.kill()
+                else:
+                    proc.terminate()
+            except OSError:
+                pass
+
+    def _on_close(self):
+        proc = getattr(self, "_test_process", None)
+        if proc is not None and proc.poll() is None:
+            self._terminate_test_process(proc, force=True)
+            try:
+                proc.wait(timeout=2)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+
+        for attr in ("_test_poll_id", "_test_stop_id"):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+        self.destroy()
 
 
 if __name__ == "__main__":
