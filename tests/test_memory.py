@@ -2,7 +2,7 @@
 
 import pytest
 
-from Memory import (
+from simulator.memory.Memory import (
     BLOCK_SIZE,
     FIXED_EXAMPLE,
     STRATEGIES,

@@ -1,9 +1,9 @@
-from request    import Request
-from FCFS       import fcfs
-from SJF        import sjf
-from SRTF       import srtf
-from Priority   import priority_schedule
-from RoundRobin import round_robin
+from simulator.scheduling_part1.request    import Request
+from simulator.scheduling_part1.FCFS       import fcfs
+from simulator.scheduling_part1.SJF        import sjf
+from simulator.scheduling_part1.SRTF       import srtf
+from simulator.scheduling_part1.Priority   import priority_schedule
+from simulator.scheduling_part1.RoundRobin import round_robin
 
 # (name, arrival, burst, priority, department)
 tests = [

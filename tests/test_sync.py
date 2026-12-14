@@ -4,8 +4,8 @@ import threading
 
 import pytest
 
-import Sync
-from Sync import (
+from simulator.sync import Sync
+from simulator.sync.Sync import (
     DEFAULT_SETTINGS,
     SharedBuffer,
     _build_result,

@@ -3,15 +3,15 @@
 import pytest
 
 import main
-from request import Request
-from FCFS import fcfs
-from SJF import sjf
-from SRTF import srtf
-from Priority import priority_schedule
-from RoundRobin import round_robin
-from Banker import SAFE_EXAMPLE, UNSAFE_EXAMPLE
-from Memory import FIXED_EXAMPLE, VARIABLE_EXAMPLE
-from Sync import run_with_sync
+from simulator.scheduling_part1.request import Request
+from simulator.scheduling_part1.FCFS import fcfs
+from simulator.scheduling_part1.SJF import sjf
+from simulator.scheduling_part1.SRTF import srtf
+from simulator.scheduling_part1.Priority import priority_schedule
+from simulator.scheduling_part1.RoundRobin import round_robin
+from simulator.deadlock.Banker import SAFE_EXAMPLE, UNSAFE_EXAMPLE
+from simulator.memory.Memory import FIXED_EXAMPLE, VARIABLE_EXAMPLE
+from simulator.sync.Sync import run_with_sync
 
 
 ALGORITHMS = {
@@ -33,16 +33,16 @@ def main_requests():
 
 
 def test_all_backend_modules_import():
-    import FCFS          # noqa: F401
-    import SJF           # noqa: F401
-    import SRTF          # noqa: F401
-    import Priority      # noqa: F401
-    import RoundRobin    # noqa: F401
-    import Banker        # noqa: F401
-    import Memory        # noqa: F401
-    import Sync          # noqa: F401
-    import GenerateGannt # noqa: F401
-    import compare       # noqa: F401
+    import simulator.scheduling_part1.FCFS          # noqa: F401
+    import simulator.scheduling_part1.SJF           # noqa: F401
+    import simulator.scheduling_part1.SRTF          # noqa: F401
+    import simulator.scheduling_part1.Priority      # noqa: F401
+    import simulator.scheduling_part1.RoundRobin    # noqa: F401
+    import simulator.deadlock.Banker        # noqa: F401
+    import simulator.memory.Memory          # noqa: F401
+    import simulator.sync.Sync              # noqa: F401
+    import simulator.scheduling_part1.GenerateGannt # noqa: F401
+    import simulator.scheduling_part1.compare       # noqa: F401
 
 
 @pytest.mark.parametrize("name", list(ALGORITHMS))
@@ -98,7 +98,7 @@ def test_main_sync_section_runs(capsys):
 
 
 def test_compare_module_runs_every_algorithm(capsys):
-    import compare
+    from simulator.scheduling_part1 import compare
 
     for name, data in compare.tests[:2]:
         compare.compare(name, data)
@@ -125,7 +125,7 @@ def test_requests_can_be_reused_across_algorithms():
 
 
 def test_banker_examples_are_still_valid_after_other_modules_run():
-    from Banker import safety_algorithm
+    from simulator.deadlock.Banker import safety_algorithm
 
     fcfs(main_requests())
     run_with_sync(6, 2, 3, delay=0)
@@ -143,7 +143,7 @@ def test_banker_examples_are_still_valid_after_other_modules_run():
 
 
 def test_memory_examples_are_independent_between_calls():
-    from Memory import fixed_partitions, variable_partitions
+    from simulator.memory.Memory import fixed_partitions, variable_partitions
 
     a = fixed_partitions(FIXED_EXAMPLE["partitions"], FIXED_EXAMPLE["files"],
                          "First Fit")

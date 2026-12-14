@@ -1,12 +1,12 @@
-from request    import Request
-from FCFS       import fcfs
-from SJF        import sjf
-from SRTF       import srtf
-from Priority   import priority_schedule
-from RoundRobin import round_robin
-from Banker     import SAFE_EXAMPLE, UNSAFE_EXAMPLE, safety_algorithm, request_resources
-from Memory     import FIXED_EXAMPLE, VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2, compare_fixed, compare_variable
-from Sync       import run_without_sync, run_with_sync
+from simulator.scheduling_part1.request    import Request
+from simulator.scheduling_part1.FCFS       import fcfs
+from simulator.scheduling_part1.SJF        import sjf
+from simulator.scheduling_part1.SRTF       import srtf
+from simulator.scheduling_part1.Priority   import priority_schedule
+from simulator.scheduling_part1.RoundRobin import round_robin
+from simulator.deadlock.Banker       import SAFE_EXAMPLE, UNSAFE_EXAMPLE, safety_algorithm, request_resources
+from simulator.memory.Memory         import FIXED_EXAMPLE, VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2, compare_fixed, compare_variable
+from simulator.sync.Sync             import run_without_sync, run_with_sync
 
 # requests from the 4 hospital departments (Emergency has highest priority = 1)
 requests = [
@@ -54,7 +54,7 @@ def print_deadlock_results():
 
 def print_memory_results():
     print("\n--- Real Memory: First / Best / Worst Fit (patient files) ---")
-    print("(run Memory.py to see every step and the memory maps)")
+    print("(run python3 -m simulator.memory.Memory to see every step and the memory maps)")
     compare_fixed(FIXED_EXAMPLE["partitions"], FIXED_EXAMPLE["files"])
     for ex in (VARIABLE_EXAMPLE, VARIABLE_EXAMPLE_2):
         compare_variable(ex["memory_size"], ex["os_size"], ex["events"])

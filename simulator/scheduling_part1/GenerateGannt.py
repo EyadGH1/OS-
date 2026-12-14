@@ -1,9 +1,11 @@
-from request    import Request
-from FCFS       import fcfs
-from SJF        import sjf
-from SRTF       import srtf
-from Priority   import priority_schedule
-from RoundRobin import round_robin
+from pathlib import Path
+
+from simulator.scheduling_part1.request    import Request
+from simulator.scheduling_part1.FCFS       import fcfs
+from simulator.scheduling_part1.SJF        import sjf
+from simulator.scheduling_part1.SRTF       import srtf
+from simulator.scheduling_part1.Priority   import priority_schedule
+from simulator.scheduling_part1.RoundRobin import round_robin
 
 class TrackedRequest(Request):
     def __init__(self, name, arrival_time, burst_time, priority, department, log):
@@ -117,7 +119,7 @@ DEPT_COLORS = {
 IDLE_COLOR = "#d6d5d0"
 
 
-def draw_gantt(results, requests, file_name="gantt_charts.png", show=True):
+def draw_gantt(results, requests, file_name="outputs/gantt_charts.png", show=True):
     """Draw all Gantt charts in one picture with matplotlib (for the report)."""
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
@@ -160,6 +162,7 @@ def draw_gantt(results, requests, file_name="gantt_charts.png", show=True):
     fig.suptitle("Hospital Server OS Simulator - Gantt Charts", x=0.01, ha="left",
                  fontsize=12, fontweight="bold")
     fig.tight_layout(rect=(0, 0, 1, 0.94))
+    Path(file_name).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(file_name, dpi=150)
     print(f"\nGantt charts saved to {file_name}")
 

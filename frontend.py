@@ -11,19 +11,19 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from request    import Request
-from FCFS       import fcfs
-from SJF        import sjf
-from SRTF       import srtf
-from Priority   import priority_schedule
-from RoundRobin import round_robin
-from Banker     import (
+from simulator.scheduling_part1.request    import Request
+from simulator.scheduling_part1.FCFS       import fcfs
+from simulator.scheduling_part1.SJF        import sjf
+from simulator.scheduling_part1.SRTF       import srtf
+from simulator.scheduling_part1.Priority   import priority_schedule
+from simulator.scheduling_part1.RoundRobin import round_robin
+from simulator.deadlock.Banker       import (
     SAFE_EXAMPLE,
     UNSAFE_EXAMPLE,
     request_resources,
     safety_algorithm,
 )
-from Memory     import (
+from simulator.memory.Memory         import (
     BLOCK_SIZE,
     DEPT_COLORS,
     FIXED_EXAMPLE,
@@ -36,7 +36,7 @@ from Memory     import (
     not_served,
     variable_partitions,
 )
-from Sync       import DEFAULT_SETTINGS, run_without_sync, run_with_sync
+from simulator.sync.Sync             import DEFAULT_SETTINGS, run_without_sync, run_with_sync
 
 EXTRA_DEVICES = ["X-Ray", "MRI", "CT Scanner", "Ultrasound", "PET Scan"]
 EXTRA_DEPTS   = ["Emergency", "Laboratory", "Radiology", "Pharmacy", "ICU", "Surgery"]
@@ -1496,7 +1496,7 @@ class SchedulerApp(tk.Tk):
 
 
 if __name__ == "__main__":
-    from request import Request
+    from simulator.scheduling_part1.request import Request
     requests = [
         Request("P1", 0, 8, 1, "Emergency"),
         Request("P2", 2, 4, 2, "Laboratory"),

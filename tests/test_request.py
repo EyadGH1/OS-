@@ -1,4 +1,4 @@
-from request import Request
+from simulator.scheduling_part1.request import Request
 
 
 def test_request_defaults_and_getters():

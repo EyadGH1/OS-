@@ -19,6 +19,8 @@
 #   External fragmentation (both models): there is enough free memory in total,
 #   but it is split into pieces and no single piece is big enough for the file.
 
+from pathlib import Path
+
 BLOCK_SIZE = 8                                    # KB (variable partitions)
 STRATEGIES = ["First Fit", "Best Fit", "Worst Fit"]
 
@@ -386,7 +388,7 @@ def summary(res):
             f"failed loads = {len(res['failed'])}")
 
 
-def draw_memory_maps(groups, file_name="memory_maps.png", show=True):
+def draw_memory_maps(groups, file_name="outputs/memory_maps.png", show=True):
     """groups = [(test title, [result of First, Best, Worst]), ...]"""
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
@@ -422,6 +424,7 @@ def draw_memory_maps(groups, file_name="memory_maps.png", show=True):
     fig.suptitle("Hospital Server OS Simulator - Memory Maps", x=0.01, ha="left",
                  fontsize=12, fontweight="bold")
     fig.tight_layout(rect=(0, 0, 1, 0.96))
+    Path(file_name).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(file_name, dpi=150)
     print(f"\nMemory maps saved to {file_name}")
     if show:

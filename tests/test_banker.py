@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from Banker import (
+from simulator.deadlock.Banker import (
     SAFE_EXAMPLE,
     UNSAFE_EXAMPLE,
     calculate_need,
